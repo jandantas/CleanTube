@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CleanTube</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">Início</string>
+    <string name="nav_subscriptions">Inscrições</string>
+    <string name="nav_you">Você</string>
+
+    <!-- Top Bar & Common -->
+    <string name="cd_notifications">Notificações</string>
+    <string name="cd_search">Buscar</string>
+    <string name="cd_settings">Configurações</string>
+    <string name="cd_back">Voltar</string>
+    <string name="cd_close">Fechar</string>
+    <string name="cd_clear">Limpar</string>
+    <string name="cd_more_options">Mais opções</string>
+    <string name="live_badge">AO VIVO</string>
+    <string name="cancel">Cancelar</string>
+    <string name="confirm">Confirmar</string>
+    <string name="save">Salvar</string>
+    <string name="create">Criar</string>
+    <string name="delete">Excluir</string>
+    <string name="retry">Tentar novamente</string>
+    <string name="see_all">Ver tudo</string>
+    <string name="all">Todos</string>
+    <string name="ok">OK</string>
+    <string name="loading">Carregando…</string>
+    <string name="error_generic">Não foi possível carregar o conteúdo.</string>
+    <string name="error_network">Verifique sua conexão com a internet e tente novamente.</string>
+
+    <!-- Home Categories -->
+    <string name="chip_all">Tudo</string>
+    <string name="chip_live">Ao vivo</string>
+    <string name="chip_music">Música</string>
+    <string name="chip_tech">Tecnologia</string>
+    <string name="chip_gaming">Jogos</string>
+    <string name="chip_podcasts">Podcasts</string>
+    <string name="chip_recent">Enviados recentemente</string>
+
+    <!-- Notifications Sheet -->
+    <string name="notifications_title">Notificações</string>
+    <string name="notifications_empty">Nenhum vídeo novo dos seus canais inscritos.</string>
+    <string name="notifications_empty_subs">Inscreva-se em canais para acompanhar novos vídeos por aqui.</string>
+
+    <!-- Subscriptions -->
+    <string name="subs_chip_all">Todos</string>
+    <string name="subs_chip_today">Hoje</string>
+    <string name="subs_chip_continue">Continuar assistindo</string>
+    <string name="subs_chip_unwatched">Não assistidos</string>
+    <string name="subs_chip_live">Ao vivo</string>
+    <string name="subs_all_channels">Canais inscritos</string>
+    <string name="subs_empty_title">Nenhuma inscrição ainda</string>
+    <string name="subs_empty_subtitle">Busque seus canais favoritos ou importe suas inscrições do Google Takeout na aba Você.</string>
+    <string name="subs_go_search">Buscar canais</string>
+    <string name="subs_no_videos_filter">Nenhum vídeo encontrado para este filtro.</string>
+    <string name="subscribe">Inscrever-se</string>
+    <string name="subscribed">Inscrito</string>
+    <string name="unsubscribe">Cancelar inscrição</string>
+
+    <!-- You Screen -->
+    <string name="you_local_profile">Perfil local</string>
+    <string name="you_local_profile_subtitle">Sem login Google · Dados salvos no dispositivo</string>
+    <string name="you_history">Histórico</string>
+    <string name="you_history_empty">Os vídeos que você assistir aparecerão aqui.</string>
+    <string name="you_playlists">Playlists</string>
+    <string name="you_watch_later">Assistir mais tarde</string>
+    <string name="you_liked_videos">Vídeos marcados com gostei</string>
+    <string name="you_new_playlist">Nova playlist</string>
+    <string name="you_playlist_name_hint">Nome da playlist</string>
+    <string name="you_menu_settings">Configurações</string>
+    <string name="you_menu_anti_distraction">Filtros anti-distração</string>
+    <string name="you_menu_import_takeout">Importar inscrições (JSON/CSV do Google Takeout)</string>
+    <string name="you_menu_export_backup">Exportar backup local (JSON)</string>
+    <string name="you_menu_import_backup">Importar backup local (JSON)</string>
+    <string name="you_clear_history">Limpar histórico</string>
+    <string name="you_clear_history_confirm">Tem certeza que deseja limpar todo o histórico de reprodução?</string>
+    <string name="you_backup_exported">Backup exportado com sucesso.</string>
+    <string name="you_backup_imported">Backup importado com sucesso.</string>
+    <string name="you_takeout_imported">%1$d canais importados com sucesso.</string>
+    <string name="you_import_error">Não foi possível ler o arquivo selecionado.</string>
+    <string name="you_video_count_one">1 vídeo</string>
+    <string name="you_video_count_many">%1$d vídeos</string>
+    <string name="you_playlist_empty">Nenhum vídeo nesta playlist ainda.</string>
+    <string name="you_delete_playlist">Excluir playlist</string>
+
+    <!-- Video Options Bottom Sheet -->
+    <string name="option_save_playlist">Salvar em playlist</string>
+    <string name="option_watch_later">Assistir mais tarde</string>
+    <string name="option_remove_watch_later">Remover de Assistir mais tarde</string>
+    <string name="option_share">Compartilhar</string>
+    <string name="option_go_to_channel">Ir para o canal</string>
+    <string name="option_remove_from_history">Remover do histórico</string>
+    <string name="option_remove_from_playlist">Remover da playlist</string>
+    <string name="saved_to_watch_later">Adicionado a Assistir mais tarde</string>
+    <string name="removed_from_watch_later">Removido de Assistir mais tarde</string>
+    <string name="saved_to_playlist">Salvo na playlist</string>
+
+    <!-- Search -->
+    <string name="search_placeholder">Pesquisar no CleanTube</string>
+    <string name="search_filters">Filtros</string>
+    <string name="search_filter_type">Tipo</string>
+    <string name="search_filter_date">Data de envio</string>
+    <string name="search_filter_duration">Duração</string>
+    <string name="search_filter_sort">Ordenar por</string>
+    <string name="search_apply_filters">Aplicar</string>
+    <string name="search_clear_filters">Limpar filtros</string>
+    <string name="search_clear_history">Limpar histórico de buscas</string>
+    <string name="search_empty_results">Nenhum resultado encontrado.</string>
+    <string name="search_type_all">Tudo</string>
+    <string name="search_type_videos">Vídeos</string>
+    <string name="search_type_channels">Canais</string>
+    <string name="search_type_playlists">Playlists</string>
+    <string name="search_date_any">Qualquer data</string>
+    <string name="search_date_hour">Última hora</string>
+    <string name="search_date_today">Hoje</string>
+    <string name="search_date_week">Esta semana</string>
+    <string name="search_date_month">Este mês</string>
+    <string name="search_date_year">Este ano</string>
+    <string name="search_duration_any">Qualquer duração</string>
+    <string name="search_duration_medium">Médio (4–20 min)</string>
+    <string name="search_duration_long">Longo (&gt; 20 min)</string>
+    <string name="search_sort_relevance">Relevância</string>
+    <string name="search_sort_date">Data de envio</string>
+    <string name="search_sort_views">Contagem de visualizações</string>
+    <string name="search_sort_rating">Avaliação</string>
+
+    <!-- Watch Player -->
+    <string name="watch_more">…mais</string>
+    <string name="watch_like">Gostei</string>
+    <string name="watch_dislike">Não gostei</string>
+    <string name="watch_share">Compartilhar</string>
+    <string name="watch_save">Salvar</string>
+    <string name="watch_background">Segundo plano</string>
+    <string name="watch_pip">PiP</string>
+    <string name="watch_comments">Comentários</string>
+    <string name="watch_comments_empty">Nenhum comentário disponível.</string>
+    <string name="watch_replies_show">Ver respostas</string>
+    <string name="watch_replies_hide">Ocultar respostas</string>
+    <string name="watch_description">Descrição</string>
+    <string name="watch_chapters">Capítulos</string>
+    <string name="watch_related">Vídeos relacionados</string>
+    <string name="watch_quality">Qualidade</string>
+    <string name="watch_subtitles">Legendas (CC)</string>
+    <string name="watch_subtitles_off">Desativadas</string>
+    <string name="watch_speed">Velocidade de reprodução</string>
+    <string name="watch_speed_normal">Normal</string>
+    <string name="watch_auto">Automática</string>
+    <string name="watch_fullscreen">Tela cheia</string>
+    <string name="watch_exit_fullscreen">Sair da tela cheia</string>
+    <string name="watch_play">Reproduzir</string>
+    <string name="watch_pause">Pausar</string>
+    <string name="watch_background_active">Reprodução em segundo plano ativada</string>
+    <string name="watch_load_more">Carregar mais</string>
+    <string name="watch_views_suffix">visualizações</string>
+    <string name="watch_subscribers_suffix">inscritos</string>
+
+    <!-- Channel Screen -->
+    <string name="channel_tab_home">Início</string>
+    <string name="channel_tab_videos">Vídeos</string>
+    <string name="channel_tab_live">Ao vivo</string>
+    <string name="channel_tab_playlists">Playlists</string>
+    <string name="channel_empty_tab">Nenhum conteúdo nesta aba.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Configurações</string>
+    <string name="settings_section_appearance">Aparência e reprodução</string>
+    <string name="settings_theme">Tema</string>
+    <string name="settings_theme_dark">Escuro</string>
+    <string name="settings_theme_light">Claro</string>
+    <string name="settings_theme_system">Seguir sistema</string>
+    <string name="settings_default_quality">Qualidade padrão</string>
+    <string name="settings_autoplay">Reprodução automática</string>
+    <string name="settings_autoplay_desc">Reproduzir automaticamente o próximo vídeo relacionado</string>
+    <string name="settings_section_anti_shorts">Proteção anti-Shorts</string>
+    <string name="settings_strict_60s">Bloqueio estrito de vídeos ≤ 60s</string>
+    <string name="settings_strict_60s_desc">Oculta vídeos com 60 segundos ou menos em buscas e recomendações</string>
+    <string name="settings_deeplink_behavior">Links externos /shorts/</string>
+    <string name="settings_deeplink_open">Abrir no player normal</string>
+    <string name="settings_deeplink_ask">Perguntar antes de abrir</string>
+    <string name="settings_deeplink_block">Bloquear completamente</string>
+    <string name="settings_section_distraction">Filtros anti-distração</string>
+    <string name="settings_hide_comments">Ocultar comentários</string>
+    <string name="settings_hide_comments_desc">Remove a seção de comentários na página do vídeo</string>
+    <string name="settings_hide_recommendations">Ocultar recomendados</string>
+    <string name="settings_hide_recommendations_desc">Remove a lista de vídeos relacionados abaixo do player</string>
+    <string name="settings_section_data">Dados locais</string>
+
+    <!-- Deep Link Dialog -->
+    <string name="deeplink_short_title">Link curto detectado</string>
+    <string name="deeplink_short_message">Este link aponta para um vídeo curto (/shorts/). Deseja abri-lo no player horizontal tradicional ou bloquear?</string>
+    <string name="deeplink_open_normal">Abrir no player normal</string>
+    <string name="deeplink_block">Bloquear</string>
+    <string name="deeplink_blocked_toast">Link /shorts/ bloqueado conforme suas configurações.</string>
+
+    <!-- YouTube Account Login (Ad-Free + Zero Shorts) -->
+    <string name="auth_login_title">Entrar na conta do YouTube</string>
+    <string name="auth_login_banner">Faça login na sua conta Google. Seus vídeos continuam 100% sem anúncios e sem Shorts.</string>
+    <string name="auth_login_syncing">Sincronizando sua conta…</string>
+    <string name="auth_login_button">Entrar na conta do YouTube</string>
+    <string name="auth_account_badge">Sem anúncios · Sem Shorts</string>
+    <string name="auth_default_account_name">Conta YouTube</string>
+    <string name="auth_sync_subscriptions">Sincronizar inscrições</string>
+    <string name="auth_sign_out">Sair</string>
+    <string name="auth_sign_out_title">Sair da conta do YouTube?</string>
+    <string name="auth_sign_out_message">Seus dados locais (playlists, histórico e inscrições já sincronizadas) permanecerão salvos no dispositivo.</string>
+    <string name="auth_login_success">Conta conectada! %1$d inscrições sincronizadas.</string>
+    <string name="auth_login_success_no_subs">Conta do YouTube conectada com sucesso.</string>
+    <string name="auth_sync_success">%1$d inscrições sincronizadas da sua conta.</string>
+    <string name="auth_sync_error">Não foi possível sincronizar agora. Tente novamente.</string>
+    <string name="auth_signed_out">Você saiu da conta do YouTube.</string>
+    <string name="auth_section_account">Conta do YouTube</string>
+    <string name="auth_signed_out_desc">Conecte sua conta para sincronizar feed inicial e inscrições sem anúncios</string>
+    <string name="cd_refresh">Atualizar</string>
+</resources>
