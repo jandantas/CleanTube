@@ -9,6 +9,7 @@ import com.cleantube.app.core.domain.LibraryRepository
 import com.cleantube.app.core.domain.PreferencesRepository
 import com.cleantube.app.core.domain.VideoRepository
 import com.cleantube.app.core.model.AppSettings
+import com.cleantube.app.core.model.AudioTrackOption
 import com.cleantube.app.core.model.ChannelSummary
 import com.cleantube.app.core.model.CommentItem
 import com.cleantube.app.core.model.PlaylistSummary
@@ -334,6 +335,7 @@ class WatchViewModel @Inject constructor(
     fun seekBy(deltaMs: Long) = playerManager.seekBy(deltaMs)
     fun setPlaybackSpeed(speed: Float) = playerManager.setPlaybackSpeed(speed)
     fun selectQuality(source: StreamSource) = playerManager.selectQuality(source)
+    fun selectAudioTrack(option: AudioTrackOption) = playerManager.selectAudioTrack(option)
     fun selectSubtitle(track: SubtitleTrack?) = playerManager.selectSubtitle(track)
     fun toggleBackgroundAudioMode() = playerManager.toggleBackgroundAudioMode()
     fun expand() = playerManager.expand()

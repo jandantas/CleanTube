@@ -141,6 +141,8 @@
     <string name="watch_chapters">Capítulos</string>
     <string name="watch_related">Vídeos relacionados</string>
     <string name="watch_quality">Qualidade</string>
+    <string name="watch_audio_track">Idioma do áudio</string>
+    <string name="watch_audio_original">Original</string>
     <string name="watch_subtitles">Legendas (CC)</string>
     <string name="watch_subtitles_off">Desativadas</string>
     <string name="watch_speed">Velocidade de reprodução</string>

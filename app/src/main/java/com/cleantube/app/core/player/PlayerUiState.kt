@@ -1,6 +1,7 @@
 package com.cleantube.app.core.player
 
 import androidx.compose.runtime.Immutable
+import com.cleantube.app.core.model.AudioTrackOption
 import com.cleantube.app.core.model.StreamSource
 import com.cleantube.app.core.model.SubtitleTrack
 import com.cleantube.app.core.model.VideoDetails
@@ -29,6 +30,8 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val availableQualities: List<StreamSource> = emptyList(),
     val selectedQuality: StreamSource? = null,
+    val availableAudioTracks: List<AudioTrackOption> = emptyList(),
+    val selectedAudioTrack: AudioTrackOption? = null,
     val availableSubtitles: List<SubtitleTrack> = emptyList(),
     val selectedSubtitle: SubtitleTrack? = null,
     val isBackgroundAudioMode: Boolean = false,

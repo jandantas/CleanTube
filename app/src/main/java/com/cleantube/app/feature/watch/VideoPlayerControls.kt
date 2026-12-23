@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.FastRewind
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -95,6 +96,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.cleantube.app.R
+import com.cleantube.app.core.model.AudioTrackOption
 import com.cleantube.app.core.model.StreamSource
 import com.cleantube.app.core.model.SubtitleTrack
 import com.cleantube.app.core.player.PlayerMode
@@ -127,6 +129,7 @@ fun VideoPlayerControls(
     onEnterFullscreen: () -> Unit,
     onExitFullscreen: () -> Unit,
     onSelectQuality: (StreamSource) -> Unit,
+    onSelectAudioTrack: (AudioTrackOption) -> Unit = {},
     onSelectSubtitle: (SubtitleTrack?) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onToggleBackgroundAudio: () -> Unit,
@@ -146,10 +149,11 @@ fun VideoPlayerControls(
 
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
+    var showAudioTrackSheet by remember { mutableStateOf(false) }
     var showSubtitlesSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
 
-    val anySheetOpen = showSettingsSheet || showQualitySheet || showSubtitlesSheet || showSpeedSheet
+    val anySheetOpen = showSettingsSheet || showQualitySheet || showAudioTrackSheet || showSubtitlesSheet || showSpeedSheet
 
     // Auto-hide controls while playing
     LaunchedEffect(
@@ -614,6 +618,11 @@ fun VideoPlayerControls(
         PlayerSettingsQuickSheet(
             currentQualityLabel = playerState.selectedQuality?.qualityLabel
                 ?: stringResource(R.string.watch_auto),
+            currentAudioTrackLabel = if (playerState.availableAudioTracks.size > 1) {
+                playerState.selectedAudioTrack?.displayName ?: stringResource(R.string.watch_audio_original)
+            } else {
+                null
+            },
             currentSubtitleLabel = playerState.selectedSubtitle?.displayName
                 ?: stringResource(R.string.watch_subtitles_off),
             currentSpeed = playerState.playbackSpeed,
@@ -622,6 +631,10 @@ fun VideoPlayerControls(
             onOpenQuality = {
                 showSettingsSheet = false
                 showQualitySheet = true
+            },
+            onOpenAudioTrack = {
+                showSettingsSheet = false
+                showAudioTrackSheet = true
             },
             onOpenSubtitles = {
                 showSettingsSheet = false
@@ -647,6 +660,18 @@ fun VideoPlayerControls(
                 showQualitySheet = false
             },
             onDismiss = { showQualitySheet = false }
+        )
+    }
+
+    if (showAudioTrackSheet) {
+        AudioTrackBottomSheet(
+            tracks = playerState.availableAudioTracks,
+            selectedTrack = playerState.selectedAudioTrack,
+            onSelect = { track ->
+                onSelectAudioTrack(track)
+                showAudioTrackSheet = false
+            },
+            onDismiss = { showAudioTrackSheet = false }
         )
     }
 
@@ -888,11 +913,13 @@ private fun PlayerSeekBar(
 @Composable
 private fun PlayerSettingsQuickSheet(
     currentQualityLabel: String,
+    currentAudioTrackLabel: String?,
     currentSubtitleLabel: String,
     currentSpeed: Float,
     isBackgroundAudioMode: Boolean,
     onDismiss: () -> Unit,
     onOpenQuality: () -> Unit,
+    onOpenAudioTrack: () -> Unit,
     onOpenSubtitles: () -> Unit,
     onOpenSpeed: () -> Unit,
     onToggleBackgroundAudio: () -> Unit
@@ -918,6 +945,14 @@ private fun PlayerSettingsQuickSheet(
                 value = currentQualityLabel,
                 onClick = onOpenQuality
             )
+            if (currentAudioTrackLabel != null) {
+                SettingsQuickRow(
+                    icon = Icons.Outlined.RecordVoiceOver,
+                    title = stringResource(R.string.watch_audio_track),
+                    value = currentAudioTrackLabel,
+                    onClick = onOpenAudioTrack
+                )
+            }
             SettingsQuickRow(
                 icon = Icons.Outlined.ClosedCaption,
                 title = stringResource(R.string.watch_subtitles),
@@ -973,6 +1008,69 @@ private fun SettingsQuickRow(
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
             color = colors.textSecondary
         )
+    }
+}
+
+@ExperimentalMaterial3Api
+@Composable
+private fun AudioTrackBottomSheet(
+    tracks: List<AudioTrackOption>,
+    selectedTrack: AudioTrackOption?,
+    onSelect: (AudioTrackOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = CleanTubeThemeTokens.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.sheetSurface,
+        contentColor = colors.textPrimary,
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.watch_audio_track),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+            )
+            HorizontalDivider(color = colors.subtleDivider, thickness = 0.5.dp)
+            LazyColumn {
+                items(tracks, key = { it.id }) { track ->
+                    val isSelected = selectedTrack?.id == track.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(track) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = track.displayName,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -22,6 +22,29 @@ data class VideoItem(
     val savedPositionMs: Long = 0L
 )
 
+enum class AudioTrackKind {
+    ORIGINAL,
+    DUBBED,
+    DESCRIPTIVE,
+    SECONDARY,
+    UNKNOWN
+}
+
+enum class StreamDelivery {
+    PROGRESSIVE,
+    HLS,
+    DASH,
+    OTHER
+}
+
+@Immutable
+data class AudioTrackOption(
+    val id: String,
+    val displayName: String,
+    val locale: String? = null,
+    val trackType: AudioTrackKind = AudioTrackKind.UNKNOWN
+)
+
 @Immutable
 data class StreamSource(
     val url: String,
@@ -32,7 +55,13 @@ data class StreamSource(
     val isVideoOnly: Boolean = false,
     val isAudioOnly: Boolean = false,
     val bitrate: Int = 0,
-    val fps: Int = 30
+    val fps: Int = 30,
+    val codec: String? = null,
+    val delivery: StreamDelivery = StreamDelivery.PROGRESSIVE,
+    val audioTrackId: String? = null,
+    val audioTrackName: String? = null,
+    val audioLocale: String? = null,
+    val audioTrackType: AudioTrackKind = AudioTrackKind.UNKNOWN
 )
 
 @Immutable

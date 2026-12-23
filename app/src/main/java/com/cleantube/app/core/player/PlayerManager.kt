@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
@@ -27,15 +28,18 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.ListenableFuture
+import com.cleantube.app.BuildConfig
 import com.cleantube.app.core.domain.LibraryRepository
 import com.cleantube.app.core.domain.PreferencesRepository
 import com.cleantube.app.core.domain.VideoRepository
 import com.cleantube.app.core.model.AppSettings
+import com.cleantube.app.core.model.AudioTrackOption
+import com.cleantube.app.core.model.StreamDelivery
 import com.cleantube.app.core.model.StreamSource
 import com.cleantube.app.core.model.SubtitleTrack
 import com.cleantube.app.core.model.VideoDetails
 import com.cleantube.app.core.model.VideoItem
+import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,10 +52,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
 @Singleton
@@ -71,9 +75,14 @@ class PlayerManager @Inject constructor(
     private var loadJob: Job? = null
     private var pollingJob: Job? = null
     private var autoplayJob: Job? = null
+    private var stallWatchdogJob: Job? = null
     private var lastSavedAtMs: Long = 0L
     private var previousModeBeforeFullscreen: PlayerMode = PlayerMode.EXPANDED
     private var previousModeBeforePip: PlayerMode = PlayerMode.EXPANDED
+    private var fallbackCandidates: List<PlaybackCandidate> = emptyList()
+    private var fallbackIndex: Int = 0
+    private var lastPlayContextSubtitle: SubtitleTrack? = null
+    private var lastPlayWhenReady: Boolean = true
 
     private val dataSourceFactory by lazy {
         val httpFactory = OkHttpDataSource.Factory(okHttpClient)
@@ -134,9 +143,11 @@ class PlayerManager @Inject constructor(
             when (playbackState) {
                 Player.STATE_BUFFERING -> {
                     _uiState.update { it.copy(isBuffering = true, isEnded = false) }
+                    startStallWatchdog()
                 }
 
                 Player.STATE_READY -> {
+                    cancelStallWatchdog()
                     val duration = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET }
                         ?: ((_uiState.value.details?.durationSeconds ?: _uiState.value.currentVideo?.durationSeconds ?: 0L) * 1000L)
                     _uiState.update {
@@ -150,6 +161,7 @@ class PlayerManager @Inject constructor(
                 }
 
                 Player.STATE_ENDED -> {
+                    cancelStallWatchdog()
                     _uiState.update {
                         it.copy(
                             isBuffering = false,
@@ -164,6 +176,7 @@ class PlayerManager @Inject constructor(
                 }
 
                 Player.STATE_IDLE -> {
+                    cancelStallWatchdog()
                     _uiState.update { it.copy(isBuffering = false) }
                     stopPolling()
                 }
@@ -175,7 +188,17 @@ class PlayerManager @Inject constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            cancelStallWatchdog()
             stopPolling()
+            if (BuildConfig.DEBUG) {
+                Log.w(
+                    TAG_PLAYER,
+                    "onPlayerError idx=$fallbackIndex/${fallbackCandidates.size} code=${error.errorCodeName} msg=${error.message}"
+                )
+            }
+            if (tryNextFallbackCandidate()) {
+                return
+            }
             _uiState.update {
                 it.copy(
                     isPlaying = false,
@@ -199,6 +222,9 @@ class PlayerManager @Inject constructor(
 
         loadJob?.cancel()
         autoplayJob?.cancel()
+        cancelStallWatchdog()
+        fallbackCandidates = emptyList()
+        fallbackIndex = 0
 
         val targetMode = when {
             preserveMode && currentState.mode != PlayerMode.HIDDEN -> currentState.mode
@@ -231,7 +257,7 @@ class PlayerManager @Inject constructor(
 
         loadJob = scope.launch {
             val normalizedUrl = normalizeWatchUrl(video.url)
-            val result = videoRepository.getVideoDetails(normalizedUrl)
+            val result = fetchVideoDetailsWithRetry(normalizedUrl)
             result.fold(
                 onSuccess = { details ->
                     val mergedVideo = details.toVideoItem().copy(
@@ -241,8 +267,13 @@ class PlayerManager @Inject constructor(
                         channelName = details.channelName.ifBlank { video.channelName }
                     )
 
-                    val qualities = buildAvailableQualities(details)
-                    val defaultQuality = pickDefaultQuality(qualities, cachedSettings.defaultQualityHeight)
+                    val qualities = StreamSelector.buildAvailableQualities(details)
+                    val defaultQuality = StreamSelector.pickDefaultQuality(
+                        qualities,
+                        cachedSettings.defaultQualityHeight
+                    )
+                    val audioTracks = StreamSelector.buildAudioTrackOptions(details.audioStreams)
+                    val defaultAudioTrack = audioTracks.firstOrNull()
 
                     val durationMs = if (details.isLive) 0L else details.durationSeconds * 1000L
                     val savedPositionMs = if (!details.isLive) {
@@ -259,6 +290,13 @@ class PlayerManager @Inject constructor(
                         0L
                     }
 
+                    if (BuildConfig.DEBUG) {
+                        Log.d(
+                            TAG_PLAYER,
+                            "loaded id=${details.id} audioTracks=${audioTracks.size} selectedAudio=${defaultAudioTrack?.displayName}(${defaultAudioTrack?.trackType}) quality=${defaultQuality?.qualityLabel}/${defaultQuality?.codec}/${defaultQuality?.delivery} prog=${details.progressiveVideoStreams.size} vo=${details.videoOnlyStreams.size} ao=${details.audioStreams.size} hls=${!details.hlsUrl.isNullOrBlank()} dash=${!details.dashMpdUrl.isNullOrBlank()}"
+                        )
+                    }
+
                     _uiState.update { state ->
                         state.copy(
                             currentVideo = mergedVideo,
@@ -267,6 +305,8 @@ class PlayerManager @Inject constructor(
                             errorMessage = null,
                             availableQualities = qualities,
                             selectedQuality = defaultQuality,
+                            availableAudioTracks = audioTracks,
+                            selectedAudioTrack = defaultAudioTrack,
                             availableSubtitles = details.subtitles,
                             selectedSubtitle = null,
                             durationMs = durationMs,
@@ -280,6 +320,7 @@ class PlayerManager @Inject constructor(
                         details = details,
                         video = mergedVideo,
                         selectedQuality = defaultQuality,
+                        selectedAudioTrackId = defaultAudioTrack?.id,
                         selectedSubtitle = null,
                         backgroundAudioOnly = _uiState.value.isBackgroundAudioMode,
                         startPositionMs = resumePositionMs,
@@ -385,8 +426,36 @@ class PlayerManager @Inject constructor(
             details = details,
             video = video,
             selectedQuality = source,
+            selectedAudioTrackId = state.selectedAudioTrack?.id,
             selectedSubtitle = state.selectedSubtitle,
             backgroundAudioOnly = false,
+            startPositionMs = currentPosition,
+            playWhenReady = shouldPlay
+        )
+    }
+
+    fun selectAudioTrack(option: AudioTrackOption) {
+        val state = _uiState.value
+        val details = state.details ?: return
+        val video = state.currentVideo ?: return
+
+        val currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val shouldPlay = exoPlayer.playWhenReady && !state.isEnded
+
+        _uiState.update {
+            it.copy(
+                selectedAudioTrack = option,
+                playbackError = null
+            )
+        }
+
+        prepareAndPlay(
+            details = details,
+            video = video,
+            selectedQuality = state.selectedQuality,
+            selectedAudioTrackId = option.id,
+            selectedSubtitle = state.selectedSubtitle,
+            backgroundAudioOnly = state.isBackgroundAudioMode,
             startPositionMs = currentPosition,
             playWhenReady = shouldPlay
         )
@@ -417,6 +486,7 @@ class PlayerManager @Inject constructor(
             details = details,
             video = video,
             selectedQuality = state.selectedQuality,
+            selectedAudioTrackId = state.selectedAudioTrack?.id,
             selectedSubtitle = track,
             backgroundAudioOnly = state.isBackgroundAudioMode,
             startPositionMs = currentPosition,
@@ -440,6 +510,7 @@ class PlayerManager @Inject constructor(
             details = details,
             video = video,
             selectedQuality = state.selectedQuality,
+            selectedAudioTrackId = state.selectedAudioTrack?.id,
             selectedSubtitle = state.selectedSubtitle,
             backgroundAudioOnly = enableAudioOnly,
             startPositionMs = currentPosition,
@@ -497,6 +568,9 @@ class PlayerManager @Inject constructor(
     fun close() {
         loadJob?.cancel()
         autoplayJob?.cancel()
+        cancelStallWatchdog()
+        fallbackCandidates = emptyList()
+        fallbackIndex = 0
         stopPolling()
         saveCurrentWatchProgress()
 
@@ -524,6 +598,7 @@ class PlayerManager @Inject constructor(
                 details = details,
                 video = video,
                 selectedQuality = state.selectedQuality,
+                selectedAudioTrackId = state.selectedAudioTrack?.id,
                 selectedSubtitle = state.selectedSubtitle,
                 backgroundAudioOnly = state.isBackgroundAudioMode,
                 startPositionMs = resumePos,
@@ -547,24 +622,47 @@ class PlayerManager @Inject constructor(
             .build()
     }
 
+    private suspend fun fetchVideoDetailsWithRetry(normalizedUrl: String): Result<VideoDetails> {
+        var lastError: Throwable? = null
+        repeat(2) { attempt ->
+            val res = runCatching {
+                withTimeout(DETAILS_FETCH_TIMEOUT_MS) {
+                    videoRepository.getVideoDetails(normalizedUrl).getOrThrow()
+                }
+            }
+            if (res.isSuccess) return res
+            lastError = res.exceptionOrNull()
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG_PLAYER, "details fetch attempt=$attempt failed=${lastError?.message}")
+            }
+            if (attempt == 0) {
+                delay(600L)
+            }
+        }
+        return Result.failure(lastError ?: IllegalStateException("Falha ao carregar vídeo"))
+    }
+
     private fun prepareAndPlay(
         details: VideoDetails,
         video: VideoItem,
         selectedQuality: StreamSource?,
+        selectedAudioTrackId: String?,
         selectedSubtitle: SubtitleTrack?,
         backgroundAudioOnly: Boolean,
         startPositionMs: Long,
         playWhenReady: Boolean
     ) {
-        val mediaSource = buildMediaSource(
+        lastPlayContextSubtitle = selectedSubtitle
+        lastPlayWhenReady = playWhenReady
+        fallbackCandidates = StreamSelector.buildFallbackPlan(
             details = details,
-            video = video,
             selectedQuality = selectedQuality,
-            selectedSubtitle = selectedSubtitle,
+            selectedAudioTrackId = selectedAudioTrackId,
             backgroundAudioOnly = backgroundAudioOnly
         )
+        fallbackIndex = 0
 
-        if (mediaSource == null) {
+        if (fallbackCandidates.isEmpty()) {
             _uiState.update {
                 it.copy(
                     isBuffering = false,
@@ -574,13 +672,50 @@ class PlayerManager @Inject constructor(
             return
         }
 
+        playCandidateAt(
+            index = 0,
+            details = details,
+            video = video,
+            selectedSubtitle = selectedSubtitle,
+            startPositionMs = startPositionMs,
+            playWhenReady = playWhenReady
+        )
+    }
+
+    private fun playCandidateAt(
+        index: Int,
+        details: VideoDetails,
+        video: VideoItem,
+        selectedSubtitle: SubtitleTrack?,
+        startPositionMs: Long,
+        playWhenReady: Boolean
+    ) {
+        val candidate = fallbackCandidates.getOrNull(index) ?: return
+        fallbackIndex = index
+
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG_PLAYER, "playing candidate[$index/${fallbackCandidates.size}] label=${candidate.label} pos=$startPositionMs")
+        }
+
+        val mediaSource = buildMediaSourceForCandidate(
+            candidate = candidate,
+            details = details,
+            video = video,
+            selectedSubtitle = selectedSubtitle
+        )
+
         val player = exoPlayer
+        val preferredAudioLocale = _uiState.value.selectedAudioTrack?.locale
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, selectedSubtitle == null)
+            .setPreferredAudioRoleFlags(C.ROLE_FLAG_MAIN)
             .apply {
                 if (selectedSubtitle != null) {
                     setPreferredTextLanguage(selectedSubtitle.languageTag)
+                }
+                if (!preferredAudioLocale.isNullOrBlank()) {
+                    setPreferredAudioLanguage(preferredAudioLocale)
                 }
             }
             .build()
@@ -593,16 +728,87 @@ class PlayerManager @Inject constructor(
         startPlaybackService()
     }
 
-    private fun buildMediaSource(
+    private fun tryNextFallbackCandidate(): Boolean {
+        val state = _uiState.value
+        val details = state.details ?: return false
+        val video = state.currentVideo ?: return false
+        val nextIndex = fallbackIndex + 1
+        if (nextIndex >= fallbackCandidates.size) return false
+
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(state.positionMs)
+        _uiState.update { it.copy(isBuffering = true, playbackError = null) }
+        playCandidateAt(
+            index = nextIndex,
+            details = details,
+            video = video,
+            selectedSubtitle = lastPlayContextSubtitle,
+            startPositionMs = resumePos,
+            playWhenReady = lastPlayWhenReady
+        )
+        return true
+    }
+
+    private fun startStallWatchdog() {
+        cancelStallWatchdog()
+        val initialPos = _exoPlayer?.currentPosition ?: 0L
+        stallWatchdogJob = scope.launch {
+            delay(BUFFER_STALL_TIMEOUT_MS)
+            val player = _exoPlayer ?: return@launch
+            val state = _uiState.value
+            val stillStalled = state.mode != PlayerMode.HIDDEN &&
+                player.playWhenReady &&
+                player.playbackState == Player.STATE_BUFFERING &&
+                player.currentPosition <= initialPos + 250L
+            if (stillStalled) {
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG_PLAYER, "buffering stall detected at pos=$initialPos, trying next fallback")
+                }
+                tryNextFallbackCandidate()
+            }
+        }
+    }
+
+    private fun cancelStallWatchdog() {
+        stallWatchdogJob?.cancel()
+        stallWatchdogJob = null
+    }
+
+    private fun createSourceForStream(
+        stream: StreamSource,
+        mediaId: String?,
+        metadata: MediaMetadata?,
+        subtitleConfig: MediaItem.SubtitleConfiguration? = null
+    ): MediaSource {
+        val isHls = stream.delivery == StreamDelivery.HLS ||
+            stream.url.contains(".m3u8", ignoreCase = true)
+        val isDash = stream.delivery == StreamDelivery.DASH ||
+            stream.url.contains(".mpd", ignoreCase = true)
+
+        val item = MediaItem.Builder()
+            .apply {
+                if (!mediaId.isNullOrBlank()) setMediaId(mediaId)
+                if (metadata != null) setMediaMetadata(metadata)
+                if (isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+                if (isDash) setMimeType(MimeTypes.APPLICATION_MPD)
+                if (subtitleConfig != null) setSubtitleConfigurations(listOf(subtitleConfig))
+            }
+            .setUri(stream.url)
+            .build()
+
+        return when {
+            isHls -> HlsMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+            isDash -> DashMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+            else -> ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+        }
+    }
+
+    private fun buildMediaSourceForCandidate(
+        candidate: PlaybackCandidate,
         details: VideoDetails,
         video: VideoItem,
-        selectedQuality: StreamSource?,
-        selectedSubtitle: SubtitleTrack?,
-        backgroundAudioOnly: Boolean
-    ): MediaSource? {
+        selectedSubtitle: SubtitleTrack?
+    ): MediaSource {
         val metadata = buildMediaMetadata(video)
-        val bestAudio = selectBestAudioStream(details.audioStreams)
-
         val subtitleConfig = selectedSubtitle?.let { track ->
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
                 .setMimeType(normalizeSubtitleMimeType(track.mimeType, track.url))
@@ -612,162 +818,45 @@ class PlayerManager @Inject constructor(
                 .build()
         }
 
-        // 1. Audio-only mode
-        if (backgroundAudioOnly && bestAudio != null) {
-            val audioItem = MediaItem.Builder()
-                .setMediaId(details.id)
-                .setUri(bestAudio.url)
-                .setMediaMetadata(metadata)
-                .build()
-            return ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(audioItem)
-        }
-
-        // 2. Live or HLS stream
-        if ((details.isLive || selectedQuality == null) && !details.hlsUrl.isNullOrBlank()) {
-            val hlsItem = MediaItem.Builder()
-                .setMediaId(details.id)
-                .setUri(details.hlsUrl)
-                .setMimeType(MimeTypes.APPLICATION_M3U8)
-                .setMediaMetadata(metadata)
-                .apply {
-                    if (subtitleConfig != null) {
-                        setSubtitleConfigurations(listOf(subtitleConfig))
-                    }
-                }
-                .build()
-            return HlsMediaSource.Factory(dataSourceFactory).createMediaSource(hlsItem)
-        }
-
-        // 3. Selected video-only HD stream merged with best audio (+ optional subtitle)
-        if (selectedQuality != null && selectedQuality.isVideoOnly && bestAudio != null) {
-            val videoItem = MediaItem.Builder()
-                .setMediaId(details.id)
-                .setUri(selectedQuality.url)
-                .setMediaMetadata(metadata)
-                .build()
-            val audioItem = MediaItem.Builder()
-                .setUri(bestAudio.url)
-                .build()
-
-            val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(videoItem)
-            val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(audioItem)
-
-            return if (subtitleConfig != null) {
-                val subtitleSource = SingleSampleMediaSource.Factory(dataSourceFactory)
-                    .createMediaSource(subtitleConfig, C.TIME_UNSET)
-                MergingMediaSource(videoSource, audioSource, subtitleSource)
-            } else {
-                MergingMediaSource(videoSource, audioSource)
-            }
-        }
-
-        // 4. Progressive stream (video + audio muxed)
-        val progressiveStream = selectedQuality?.takeIf { !it.isVideoOnly && !it.isAudioOnly }
-            ?: details.progressiveVideoStreams.maxByOrNull { it.height }
-        if (progressiveStream != null) {
-            val progressiveItem = MediaItem.Builder()
-                .setMediaId(details.id)
-                .setUri(progressiveStream.url)
-                .setMediaMetadata(metadata)
-                .apply {
-                    if (subtitleConfig != null) {
-                        setSubtitleConfigurations(listOf(subtitleConfig))
-                    }
-                }
-                .build()
-            return DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(progressiveItem)
-        }
-
-        // 5. Fallback to DASH MPD
-        if (!details.dashMpdUrl.isNullOrBlank()) {
-            val dashItem = MediaItem.Builder()
-                .setMediaId(details.id)
-                .setUri(details.dashMpdUrl)
-                .setMimeType(MimeTypes.APPLICATION_MPD)
-                .setMediaMetadata(metadata)
-                .apply {
-                    if (subtitleConfig != null) {
-                        setSubtitleConfigurations(listOf(subtitleConfig))
-                    }
-                }
-                .build()
-            return DashMediaSource.Factory(dataSourceFactory).createMediaSource(dashItem)
-        }
-
-        // 6. Fallback to HLS
-        if (!details.hlsUrl.isNullOrBlank()) {
-            val hlsItem = MediaItem.Builder()
-                .setMediaId(details.id)
-                .setUri(details.hlsUrl)
-                .setMimeType(MimeTypes.APPLICATION_M3U8)
-                .setMediaMetadata(metadata)
-                .apply {
-                    if (subtitleConfig != null) {
-                        setSubtitleConfigurations(listOf(subtitleConfig))
-                    }
-                }
-                .build()
-            return HlsMediaSource.Factory(dataSourceFactory).createMediaSource(hlsItem)
-        }
-
-        // 7. Last resort: audio stream
-        if (bestAudio != null) {
-            val audioItem = MediaItem.Builder()
-                .setMediaId(details.id)
-                .setUri(bestAudio.url)
-                .setMediaMetadata(metadata)
-                .build()
-            return ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(audioItem)
-        }
-
-        return null
-    }
-
-    private fun buildAvailableQualities(details: VideoDetails): List<StreamSource> {
-        val canMergeAudio = details.audioStreams.isNotEmpty()
-        val byHeight = linkedMapOf<Int, StreamSource>()
-
-        val candidates = buildList {
-            if (canMergeAudio) addAll(details.videoOnlyStreams)
-            addAll(details.progressiveVideoStreams)
-        }
-
-        for (source in candidates) {
-            if (source.height <= 0) continue
-            val existing = byHeight[source.height]
-            if (existing == null) {
-                byHeight[source.height] = source
-            } else {
-                // Prefer progressive at <= 360p for faster startup, video-only at higher res when bitrate/fps is better
-                val preferNew = when {
-                    source.height > 720 && source.isVideoOnly && !existing.isVideoOnly -> true
-                    source.isVideoOnly == existing.isVideoOnly && source.bitrate > existing.bitrate -> true
-                    source.isVideoOnly == existing.isVideoOnly && source.fps > existing.fps -> true
-                    else -> false
-                }
-                if (preferNew) {
-                    byHeight[source.height] = source
+        return when (candidate) {
+            is PlaybackCandidate.Merged -> {
+                val videoSource = createSourceForStream(candidate.video, details.id, metadata)
+                val audioSource = createSourceForStream(candidate.audio, null, null)
+                if (subtitleConfig != null) {
+                    val subtitleSource = SingleSampleMediaSource.Factory(dataSourceFactory)
+                        .createMediaSource(subtitleConfig, C.TIME_UNSET)
+                    MergingMediaSource(videoSource, audioSource, subtitleSource)
+                } else {
+                    MergingMediaSource(videoSource, audioSource)
                 }
             }
+
+            is PlaybackCandidate.SingleStream -> {
+                createSourceForStream(candidate.stream, details.id, metadata, subtitleConfig)
+            }
+
+            is PlaybackCandidate.HlsManifest -> {
+                val hlsItem = MediaItem.Builder()
+                    .setMediaId(details.id)
+                    .setUri(candidate.url)
+                    .setMimeType(MimeTypes.APPLICATION_M3U8)
+                    .setMediaMetadata(metadata)
+                    .apply { if (subtitleConfig != null) setSubtitleConfigurations(listOf(subtitleConfig)) }
+                    .build()
+                HlsMediaSource.Factory(dataSourceFactory).createMediaSource(hlsItem)
+            }
+
+            is PlaybackCandidate.DashManifest -> {
+                val dashItem = MediaItem.Builder()
+                    .setMediaId(details.id)
+                    .setUri(candidate.url)
+                    .setMimeType(MimeTypes.APPLICATION_MPD)
+                    .setMediaMetadata(metadata)
+                    .apply { if (subtitleConfig != null) setSubtitleConfigurations(listOf(subtitleConfig)) }
+                    .build()
+                DashMediaSource.Factory(dataSourceFactory).createMediaSource(dashItem)
+            }
         }
-
-        return byHeight.values.sortedByDescending { it.height }
-    }
-
-    private fun pickDefaultQuality(qualities: List<StreamSource>, preferredHeight: Int): StreamSource? {
-        if (qualities.isEmpty()) return null
-        val exactOrLower = qualities.filter { it.height <= preferredHeight }.maxByOrNull { it.height }
-        return exactOrLower ?: qualities.minByOrNull { abs(it.height - preferredHeight) }
-    }
-
-    private fun selectBestAudioStream(audioStreams: List<StreamSource>): StreamSource? {
-        if (audioStreams.isEmpty()) return null
-        val m4aStreams = audioStreams.filter {
-            it.mimeType.contains("mp4", ignoreCase = true) ||
-                it.formatName.contains("m4a", ignoreCase = true)
-        }
-        return (if (m4aStreams.isNotEmpty()) m4aStreams else audioStreams)
-            .maxByOrNull { it.bitrate }
     }
 
     private fun startPolling() {
@@ -909,13 +998,16 @@ class PlayerManager @Inject constructor(
     }
 
     companion object {
+        private const val TAG_PLAYER = "CleanTubePlayer"
         private const val POSITION_POLL_INTERVAL_MS = 500L
         private const val WATCH_PROGRESS_SAVE_INTERVAL_MS = 10_000L
+        private const val DETAILS_FETCH_TIMEOUT_MS = 22_000L
+        private const val BUFFER_STALL_TIMEOUT_MS = 12_000L
         private const val MIN_RESUME_POSITION_MS = 5_000L
         private const val MIN_HISTORY_SAVE_MS = 2_000L
         private const val MAX_RESUME_RATIO = 0.95
         private const val AUTOPLAY_DELAY_MS = 1_200L
         private const val DEFAULT_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     }
 }

@@ -1,5 +1,6 @@
 package com.cleantube.app.core.extractor
 
+import com.cleantube.app.core.model.AudioTrackKind
 import com.cleantube.app.core.model.ChannelDetails
 import com.cleantube.app.core.model.ChannelSummary
 import com.cleantube.app.core.model.ChannelTabType
@@ -8,6 +9,7 @@ import com.cleantube.app.core.model.DeepLinkTarget
 import com.cleantube.app.core.model.PlaylistSummary
 import com.cleantube.app.core.model.SearchFilter
 import com.cleantube.app.core.model.SearchType
+import com.cleantube.app.core.model.StreamDelivery
 import com.cleantube.app.core.model.StreamSource
 import com.cleantube.app.core.model.SubtitleTrack
 import com.cleantube.app.core.model.VideoChapter
@@ -22,6 +24,8 @@ import org.schabi.newpipe.extractor.localization.DateWrapper
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.AudioTrackType
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamSegment
@@ -236,9 +240,30 @@ object NewPipeMappers {
         )
     }
 
+    private fun mapDeliveryMethod(method: DeliveryMethod?): StreamDelivery? {
+        return when (method) {
+            DeliveryMethod.PROGRESSIVE_HTTP -> StreamDelivery.PROGRESSIVE
+            DeliveryMethod.HLS -> StreamDelivery.HLS
+            DeliveryMethod.DASH -> StreamDelivery.DASH
+            DeliveryMethod.TORRENT, DeliveryMethod.SS -> null
+            null -> StreamDelivery.PROGRESSIVE
+        }
+    }
+
+    private fun mapAudioTrackType(type: AudioTrackType?): AudioTrackKind {
+        return when (type) {
+            AudioTrackType.ORIGINAL -> AudioTrackKind.ORIGINAL
+            AudioTrackType.DUBBED -> AudioTrackKind.DUBBED
+            AudioTrackType.DESCRIPTIVE -> AudioTrackKind.DESCRIPTIVE
+            AudioTrackType.SECONDARY -> AudioTrackKind.SECONDARY
+            null -> AudioTrackKind.UNKNOWN
+        }
+    }
+
     fun toStreamSource(stream: VideoStream): StreamSource? {
         if (!stream.isUrl) return null
         val contentUrl = stream.content?.takeIf { it.isNotBlank() } ?: return null
+        val delivery = mapDeliveryMethod(stream.deliveryMethod) ?: return null
         val resolution = stream.resolution.orEmpty()
         val height = when {
             stream.height > 0 -> stream.height
@@ -256,6 +281,11 @@ object NewPipeMappers {
             else -> "Vídeo"
         }
         val format = stream.format
+        val effectiveDelivery = if (contentUrl.contains(".m3u8", ignoreCase = true)) {
+            StreamDelivery.HLS
+        } else {
+            delivery
+        }
         return StreamSource(
             url = contentUrl,
             qualityLabel = qualityLabel,
@@ -265,23 +295,36 @@ object NewPipeMappers {
             isVideoOnly = stream.isVideoOnly,
             isAudioOnly = false,
             bitrate = stream.bitrate.coerceAtLeast(0),
-            fps = if (stream.fps > 0) stream.fps else 30
+            fps = if (stream.fps > 0) stream.fps else 30,
+            codec = stream.codec?.takeIf { it.isNotBlank() },
+            delivery = effectiveDelivery
         )
     }
 
     fun toStreamSource(stream: AudioStream): StreamSource? {
         if (!stream.isUrl) return null
         val contentUrl = stream.content?.takeIf { it.isNotBlank() } ?: return null
+        val delivery = mapDeliveryMethod(stream.deliveryMethod) ?: return null
         val format = stream.format
         val bitrate = when {
             stream.averageBitrate > 0 -> stream.averageBitrate
             stream.bitrate > 0 -> stream.bitrate
             else -> 0
         }
-        val qualityLabel = if (bitrate > 0) {
-            "Áudio (${bitrate}kbps)"
+        val trackType = mapAudioTrackType(stream.audioTrackType)
+        val trackName = stream.audioTrackName?.trim()?.takeIf { it.isNotEmpty() }
+        val trackId = stream.audioTrackId?.trim()?.takeIf { it.isNotEmpty() }
+        val localeTag = stream.audioLocale?.toLanguageTag()?.takeIf { it.isNotBlank() && it != "und" }
+        val qualityLabel = when {
+            !trackName.isNullOrBlank() && bitrate > 0 -> "$trackName (${bitrate}kbps)"
+            !trackName.isNullOrBlank() -> trackName
+            bitrate > 0 -> "Áudio (${bitrate}kbps)"
+            else -> "Áudio"
+        }
+        val effectiveDelivery = if (contentUrl.contains(".m3u8", ignoreCase = true)) {
+            StreamDelivery.HLS
         } else {
-            "Áudio"
+            delivery
         }
         return StreamSource(
             url = contentUrl,
@@ -292,7 +335,13 @@ object NewPipeMappers {
             isVideoOnly = false,
             isAudioOnly = true,
             bitrate = bitrate,
-            fps = 0
+            fps = 0,
+            codec = stream.codec?.takeIf { it.isNotBlank() },
+            delivery = effectiveDelivery,
+            audioTrackId = trackId,
+            audioTrackName = trackName,
+            audioLocale = localeTag,
+            audioTrackType = trackType
         )
     }
 
