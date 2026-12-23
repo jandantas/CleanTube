@@ -2,11 +2,13 @@ package com.cleantube.app.core.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.cleantube.app.BuildConfig
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -21,6 +23,14 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "ForegroundServiceStartNotAllowedException while updating media notification")
+                }
+            }
+        })
 
         val activityIntent = Intent().apply {
             setClassName(packageName, "com.cleantube.app.MainActivity")
@@ -65,6 +75,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val TAG = "CleanTubeService"
         private const val MEDIA_SESSION_ID = "cleantube_media_session"
         private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
     }
