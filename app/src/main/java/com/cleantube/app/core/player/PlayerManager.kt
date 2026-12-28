@@ -16,10 +16,19 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.FileDataSource
+import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.DefaultDashChunkSource
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
@@ -54,6 +63,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import java.io.ByteArrayInputStream
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -84,9 +95,60 @@ class PlayerManager @Inject constructor(
     private var lastPlayContextSubtitle: SubtitleTrack? = null
     private var lastPlayWhenReady: Boolean = true
 
-    private val dataSourceFactory by lazy {
-        val httpFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent(DEFAULT_USER_AGENT)
+    private val mediaCache: SimpleCache by lazy {
+        val cacheDir = File(context.cacheDir, CACHE_FOLDER_NAME)
+        if (!cacheDir.exists()) {
+            cacheDir.mkdirs()
+        }
+        val evictor = LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)
+        SimpleCache(cacheDir, evictor, StandaloneDatabaseProvider(context))
+    }
+
+    private fun wrapWithDiskCache(upstream: DataSource.Factory): DataSource.Factory {
+        val cacheSinkFactory = CacheDataSink.Factory()
+            .setCache(mediaCache)
+            .setFragmentSize(CACHE_FRAGMENT_BYTES)
+        return CacheDataSource.Factory()
+            .setCache(mediaCache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheReadDataSourceFactory(FileDataSource.Factory())
+            .setCacheWriteDataSinkFactory(cacheSinkFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private val ytDashDataSourceFactory: DataSource.Factory by lazy {
+        val httpFactory = YoutubeOkHttpDataSource.Factory(
+            okHttpClient = okHttpClient,
+            rangeParameterEnabled = true,
+            rnParameterEnabled = true
+        )
+        wrapWithDiskCache(DefaultDataSource.Factory(context, httpFactory))
+    }
+
+    private val ytProgressiveDataSourceFactory: DataSource.Factory by lazy {
+        val httpFactory = YoutubeOkHttpDataSource.Factory(
+            okHttpClient = okHttpClient,
+            rangeParameterEnabled = false,
+            rnParameterEnabled = true
+        )
+        wrapWithDiskCache(DefaultDataSource.Factory(context, httpFactory))
+    }
+
+    private val ytHlsDataSourceFactory: DataSource.Factory by lazy {
+        val httpFactory = YoutubeOkHttpDataSource.Factory(
+            okHttpClient = okHttpClient,
+            rangeParameterEnabled = false,
+            rnParameterEnabled = false
+        )
+        DefaultDataSource.Factory(context, httpFactory)
+    }
+
+    private val subtitleDataSourceFactory: DataSource.Factory by lazy {
+        val httpFactory = YoutubeOkHttpDataSource.Factory(
+            okHttpClient = okHttpClient,
+            rangeParameterEnabled = false,
+            rnParameterEnabled = false
+        )
         DefaultDataSource.Factory(context, httpFactory)
     }
 
@@ -110,8 +172,19 @@ class PlayerManager @Inject constructor(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                MIN_BUFFER_MS,
+                MAX_BUFFER_MS,
+                BUFFER_FOR_PLAYBACK_MS,
+                BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+            )
+            .setBackBuffer(BACK_BUFFER_DURATION_MS, /* retainBackBufferFromKeyframe = */ false)
+            .build()
+
         return ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ytProgressiveDataSourceFactory))
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -781,24 +854,76 @@ class PlayerManager @Inject constructor(
     ): MediaSource {
         val isHls = stream.delivery == StreamDelivery.HLS ||
             stream.url.contains(".m3u8", ignoreCase = true)
-        val isDash = stream.delivery == StreamDelivery.DASH ||
+        val isDashUrl = stream.delivery == StreamDelivery.DASH ||
             stream.url.contains(".mpd", ignoreCase = true)
+        val cacheKey = if (!mediaId.isNullOrBlank()) {
+            "${mediaId}_${stream.qualityLabel}_${stream.codec.orEmpty()}_${stream.audioTrackId.orEmpty()}_${if (stream.isAudioOnly) "a" else "v"}"
+        } else {
+            null
+        }
 
         val item = MediaItem.Builder()
             .apply {
                 if (!mediaId.isNullOrBlank()) setMediaId(mediaId)
                 if (metadata != null) setMediaMetadata(metadata)
+                if (cacheKey != null) setCustomCacheKey(cacheKey)
                 if (isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
-                if (isDash) setMimeType(MimeTypes.APPLICATION_MPD)
+                if (isDashUrl && stream.dashManifestXml.isNullOrBlank()) setMimeType(MimeTypes.APPLICATION_MPD)
                 if (subtitleConfig != null) setSubtitleConfigurations(listOf(subtitleConfig))
             }
             .setUri(stream.url)
             .build()
 
+        // Prefer generated MPEG-DASH manifest (segment/range chunking prevents YouTube CDN throttling!)
+        val manifestXml = stream.dashManifestXml
+        if (!manifestXml.isNullOrBlank()) {
+            val dashSource = runCatching {
+                val parsedManifest = DashManifestParser().parse(
+                    Uri.parse(stream.url),
+                    ByteArrayInputStream(manifestXml.toByteArray(Charsets.UTF_8))
+                )
+                DashMediaSource.Factory(
+                    DefaultDashChunkSource.Factory(ytDashDataSourceFactory),
+                    ytDashDataSourceFactory
+                ).createMediaSource(parsedManifest, item)
+            }.onSuccess {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG_PLAYER, "sourceType=DASH_MANIFEST isAudio=${stream.isAudioOnly} label=${stream.qualityLabel}")
+                }
+            }.onFailure { err ->
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG_PLAYER, "DASH manifest parse failed, falling back: ${err.message}")
+                }
+            }.getOrNull()
+            if (dashSource != null) return dashSource
+        }
+
         return when {
-            isHls -> HlsMediaSource.Factory(dataSourceFactory).createMediaSource(item)
-            isDash -> DashMediaSource.Factory(dataSourceFactory).createMediaSource(item)
-            else -> ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+            isHls -> {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG_PLAYER, "sourceType=HLS isAudio=${stream.isAudioOnly} label=${stream.qualityLabel}")
+                }
+                HlsMediaSource.Factory(ytHlsDataSourceFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(item)
+            }
+            isDashUrl -> {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG_PLAYER, "sourceType=DASH_URL isAudio=${stream.isAudioOnly} label=${stream.qualityLabel}")
+                }
+                DashMediaSource.Factory(
+                    DefaultDashChunkSource.Factory(ytDashDataSourceFactory),
+                    ytDashDataSourceFactory
+                ).createMediaSource(item)
+            }
+            else -> {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG_PLAYER, "sourceType=PROGRESSIVE isAudio=${stream.isAudioOnly} label=${stream.qualityLabel}")
+                }
+                ProgressiveMediaSource.Factory(ytProgressiveDataSourceFactory)
+                    .setContinueLoadingCheckIntervalBytes(PROGRESSIVE_LOAD_INTERVAL_BYTES)
+                    .createMediaSource(item)
+            }
         }
     }
 
@@ -821,13 +946,22 @@ class PlayerManager @Inject constructor(
         return when (candidate) {
             is PlaybackCandidate.Merged -> {
                 val videoSource = createSourceForStream(candidate.video, details.id, metadata)
-                val audioSource = createSourceForStream(candidate.audio, null, null)
+                val audioSource = createSourceForStream(candidate.audio, details.id, null)
                 if (subtitleConfig != null) {
-                    val subtitleSource = SingleSampleMediaSource.Factory(dataSourceFactory)
+                    val subtitleSource = SingleSampleMediaSource.Factory(subtitleDataSourceFactory)
                         .createMediaSource(subtitleConfig, C.TIME_UNSET)
-                    MergingMediaSource(videoSource, audioSource, subtitleSource)
+                    MergingMediaSource(
+                        /* adjustPeriodTimeOffsets = */ true,
+                        videoSource,
+                        audioSource,
+                        subtitleSource
+                    )
                 } else {
-                    MergingMediaSource(videoSource, audioSource)
+                    MergingMediaSource(
+                        /* adjustPeriodTimeOffsets = */ true,
+                        videoSource,
+                        audioSource
+                    )
                 }
             }
 
@@ -836,6 +970,9 @@ class PlayerManager @Inject constructor(
             }
 
             is PlaybackCandidate.HlsManifest -> {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG_PLAYER, "sourceType=HLS_MANIFEST id=${details.id}")
+                }
                 val hlsItem = MediaItem.Builder()
                     .setMediaId(details.id)
                     .setUri(candidate.url)
@@ -843,10 +980,15 @@ class PlayerManager @Inject constructor(
                     .setMediaMetadata(metadata)
                     .apply { if (subtitleConfig != null) setSubtitleConfigurations(listOf(subtitleConfig)) }
                     .build()
-                HlsMediaSource.Factory(dataSourceFactory).createMediaSource(hlsItem)
+                HlsMediaSource.Factory(ytHlsDataSourceFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(hlsItem)
             }
 
             is PlaybackCandidate.DashManifest -> {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG_PLAYER, "sourceType=DASH_MANIFEST_URL id=${details.id}")
+                }
                 val dashItem = MediaItem.Builder()
                     .setMediaId(details.id)
                     .setUri(candidate.url)
@@ -854,7 +996,10 @@ class PlayerManager @Inject constructor(
                     .setMediaMetadata(metadata)
                     .apply { if (subtitleConfig != null) setSubtitleConfigurations(listOf(subtitleConfig)) }
                     .build()
-                DashMediaSource.Factory(dataSourceFactory).createMediaSource(dashItem)
+                DashMediaSource.Factory(
+                    DefaultDashChunkSource.Factory(ytDashDataSourceFactory),
+                    ytDashDataSourceFactory
+                ).createMediaSource(dashItem)
             }
         }
     }
@@ -999,6 +1144,15 @@ class PlayerManager @Inject constructor(
 
     companion object {
         private const val TAG_PLAYER = "CleanTubePlayer"
+        private const val CACHE_FOLDER_NAME = "exoplayer_cache"
+        private const val MAX_CACHE_BYTES = 64L * 1024L * 1024L
+        private const val CACHE_FRAGMENT_BYTES = 2L * 1024L * 1024L
+        private const val PROGRESSIVE_LOAD_INTERVAL_BYTES = 512 * 1024
+        private const val MIN_BUFFER_MS = 25_000
+        private const val MAX_BUFFER_MS = 60_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 1_500
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
+        private const val BACK_BUFFER_DURATION_MS = 15_000
         private const val POSITION_POLL_INTERVAL_MS = 500L
         private const val WATCH_PROGRESS_SAVE_INTERVAL_MS = 10_000L
         private const val DETAILS_FETCH_TIMEOUT_MS = 22_000L
@@ -1007,7 +1161,5 @@ class PlayerManager @Inject constructor(
         private const val MIN_HISTORY_SAVE_MS = 2_000L
         private const val MAX_RESUME_RATIO = 0.95
         private const val AUTOPLAY_DELAY_MS = 1_200L
-        private const val DEFAULT_USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     }
 }

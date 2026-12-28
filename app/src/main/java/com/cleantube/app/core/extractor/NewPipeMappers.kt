@@ -22,6 +22,9 @@ import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.comments.CommentsInfoItem
 import org.schabi.newpipe.extractor.localization.DateWrapper
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
@@ -45,6 +48,11 @@ object NewPipeMappers {
     private val PT_BR_LOCALE = Locale.forLanguageTag("pt-BR")
     private val DATE_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy", PT_BR_LOCALE)
     private val HANDLE_REGEX = Regex("(@[A-Za-z0-9._-]+)")
+
+    init {
+        YoutubeProgressiveDashManifestCreator.getCache().setMaximumSize(500)
+        YoutubeOtfDashManifestCreator.getCache().setMaximumSize(500)
+    }
 
     fun extractVideoId(url: String?): String {
         val target = DeepLinkParser.parse(url)
@@ -181,19 +189,21 @@ object NewPipeMappers {
         val id = info.id?.takeIf { it.isNotBlank() } ?: extractVideoId(normalizedUrl)
         val isLive = info.streamType.isLiveStream()
 
+        val durationSeconds = if (info.duration > 0L) info.duration else 0L
+
         val progressiveStreams = info.videoStreams
             .orEmpty()
-            .mapNotNull { toStreamSource(it) }
+            .mapNotNull { toStreamSource(it, durationSeconds = durationSeconds, isLive = isLive) }
             .sortedWith(compareByDescending<StreamSource> { it.height }.thenByDescending { it.fps })
 
         val videoOnlyStreams = info.videoOnlyStreams
             .orEmpty()
-            .mapNotNull { toStreamSource(it) }
+            .mapNotNull { toStreamSource(it, durationSeconds = durationSeconds, isLive = isLive) }
             .sortedWith(compareByDescending<StreamSource> { it.height }.thenByDescending { it.fps })
 
         val audioStreams = info.audioStreams
             .orEmpty()
-            .mapNotNull { toStreamSource(it) }
+            .mapNotNull { toStreamSource(it, durationSeconds = durationSeconds, isLive = isLive) }
             .sortedByDescending { it.bitrate }
 
         val subtitles = info.subtitles
@@ -260,7 +270,30 @@ object NewPipeMappers {
         }
     }
 
-    fun toStreamSource(stream: VideoStream): StreamSource? {
+    private fun buildDashManifestXml(
+        contentUrl: String,
+        delivery: StreamDelivery,
+        itagItem: ItagItem?,
+        durationSeconds: Long,
+        isLive: Boolean
+    ): String? {
+        if (isLive || durationSeconds <= 0L || itagItem == null) return null
+        return runCatching {
+            when (delivery) {
+                StreamDelivery.PROGRESSIVE -> YoutubeProgressiveDashManifestCreator
+                    .fromProgressiveStreamingUrl(contentUrl, itagItem, durationSeconds)
+                StreamDelivery.DASH -> YoutubeOtfDashManifestCreator
+                    .fromOtfStreamingUrl(contentUrl, itagItem, durationSeconds)
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    fun toStreamSource(
+        stream: VideoStream,
+        durationSeconds: Long = 0L,
+        isLive: Boolean = false
+    ): StreamSource? {
         if (!stream.isUrl) return null
         val contentUrl = stream.content?.takeIf { it.isNotBlank() } ?: return null
         val delivery = mapDeliveryMethod(stream.deliveryMethod) ?: return null
@@ -286,6 +319,17 @@ object NewPipeMappers {
         } else {
             delivery
         }
+        val dashXml = if (stream.isVideoOnly && effectiveDelivery != StreamDelivery.HLS) {
+            buildDashManifestXml(
+                contentUrl = contentUrl,
+                delivery = effectiveDelivery,
+                itagItem = stream.itagItem,
+                durationSeconds = durationSeconds,
+                isLive = isLive
+            )
+        } else {
+            null
+        }
         return StreamSource(
             url = contentUrl,
             qualityLabel = qualityLabel,
@@ -297,11 +341,16 @@ object NewPipeMappers {
             bitrate = stream.bitrate.coerceAtLeast(0),
             fps = if (stream.fps > 0) stream.fps else 30,
             codec = stream.codec?.takeIf { it.isNotBlank() },
-            delivery = effectiveDelivery
+            delivery = effectiveDelivery,
+            dashManifestXml = dashXml
         )
     }
 
-    fun toStreamSource(stream: AudioStream): StreamSource? {
+    fun toStreamSource(
+        stream: AudioStream,
+        durationSeconds: Long = 0L,
+        isLive: Boolean = false
+    ): StreamSource? {
         if (!stream.isUrl) return null
         val contentUrl = stream.content?.takeIf { it.isNotBlank() } ?: return null
         val delivery = mapDeliveryMethod(stream.deliveryMethod) ?: return null
@@ -326,6 +375,17 @@ object NewPipeMappers {
         } else {
             delivery
         }
+        val dashXml = if (effectiveDelivery != StreamDelivery.HLS) {
+            buildDashManifestXml(
+                contentUrl = contentUrl,
+                delivery = effectiveDelivery,
+                itagItem = stream.itagItem,
+                durationSeconds = durationSeconds,
+                isLive = isLive
+            )
+        } else {
+            null
+        }
         return StreamSource(
             url = contentUrl,
             qualityLabel = qualityLabel,
@@ -341,7 +401,8 @@ object NewPipeMappers {
             audioTrackId = trackId,
             audioTrackName = trackName,
             audioLocale = localeTag,
-            audioTrackType = trackType
+            audioTrackType = trackType,
+            dashManifestXml = dashXml
         )
     }
 

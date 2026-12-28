@@ -6,6 +6,7 @@ import com.cleantube.app.core.model.StreamSource
 import com.cleantube.app.core.model.VideoDetails
 import com.cleantube.app.core.player.PlaybackCandidate
 import com.cleantube.app.core.player.StreamSelector
+import com.cleantube.app.core.player.YoutubePlaybackUrlHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -254,5 +255,48 @@ class StreamSelectorTest {
         assertTrue(plan[2] is PlaybackCandidate.SingleStream && (plan[2] as PlaybackCandidate.SingleStream).stream.url == prog360.url)
         assertTrue(plan[3] is PlaybackCandidate.HlsManifest)
         assertTrue(plan[4] is PlaybackCandidate.DashManifest)
+    }
+
+    @Test
+    fun `YoutubePlaybackUrlHelper decorates videoplayback urls with rn and range parameters`() {
+        val url = "https://rr1---sn.googlevideo.com/videoplayback?expire=12345&itag=137"
+        val (decorated, rnAdded) = YoutubePlaybackUrlHelper.decoratePlaybackUrl(
+            url = url,
+            position = 100L,
+            length = 500L,
+            rangeParameterEnabled = true,
+            rnParameterEnabled = true,
+            requestNumber = 3L
+        )
+        assertTrue(rnAdded)
+        assertTrue(decorated.contains("&rn=3"))
+        assertTrue(decorated.contains("&range=100-599"))
+    }
+
+    @Test
+    fun `YoutubePlaybackUrlHelper preserves existing rn and ignores non-videoplayback urls`() {
+        val existingRn = "https://rr1---sn.googlevideo.com/videoplayback?itag=137&rn=7"
+        val (decorated, rnAdded) = YoutubePlaybackUrlHelper.decoratePlaybackUrl(
+            url = existingRn,
+            position = 0L,
+            length = -1L,
+            rangeParameterEnabled = true,
+            rnParameterEnabled = true,
+            requestNumber = 9L
+        )
+        assertEquals(existingRn, decorated)
+        assertTrue(!rnAdded)
+
+        val hlsUrl = "https://manifest.googlevideo.com/api/manifest/hls_variant/playlist.m3u8"
+        val (hlsDecorated, hlsRnAdded) = YoutubePlaybackUrlHelper.decoratePlaybackUrl(
+            url = hlsUrl,
+            position = 0L,
+            length = 1024L,
+            rangeParameterEnabled = true,
+            rnParameterEnabled = true,
+            requestNumber = 1L
+        )
+        assertEquals(hlsUrl, hlsDecorated)
+        assertTrue(!hlsRnAdded)
     }
 }

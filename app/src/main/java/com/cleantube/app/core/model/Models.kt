@@ -61,7 +61,8 @@ data class StreamSource(
     val audioTrackId: String? = null,
     val audioTrackName: String? = null,
     val audioLocale: String? = null,
-    val audioTrackType: AudioTrackKind = AudioTrackKind.UNKNOWN
+    val audioTrackType: AudioTrackKind = AudioTrackKind.UNKNOWN,
+    val dashManifestXml: String? = null
 )
 
 @Immutable
