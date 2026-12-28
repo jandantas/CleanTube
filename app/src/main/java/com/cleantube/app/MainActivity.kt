@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -292,15 +293,21 @@ class MainActivity : ComponentActivity() {
             playerManager.enterPip()
         } else {
             playerManager.exitPip()
+            // If the user dismissed the PiP window with X while in background, pause playback.
+            if (lifecycle.currentState == Lifecycle.State.CREATED) {
+                playerManager.pause()
+            }
         }
     }
 
     private fun enterPipMode() {
         runCatching {
-            val params = PictureInPictureParams.Builder()
+            val builder = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
-                .build()
-            enterPictureInPictureMode(params)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setSeamlessResizeEnabled(true)
+            }
+            enterPictureInPictureMode(builder.build())
         }
     }
 

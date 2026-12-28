@@ -204,6 +204,7 @@
     <string name="auth_default_account_name">Conta YouTube</string>
     <string name="auth_sync_subscriptions">Sincronizar inscrições</string>
     <string name="auth_sign_out">Sair</string>
+    <string name="auth_sign_out_subtitle">Encerrar sessão nesta conta</string>
     <string name="auth_sign_out_title">Sair da conta do YouTube?</string>
     <string name="auth_sign_out_message">Seus dados locais (playlists, histórico e inscrições já sincronizadas) permanecerão salvos no dispositivo.</string>
     <string name="auth_login_success">Conta conectada! %1$d inscrições sincronizadas.</string>

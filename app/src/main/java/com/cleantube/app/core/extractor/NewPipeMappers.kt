@@ -224,11 +224,15 @@ object NewPipeMappers {
             }
             .distinctBy { it.id }
 
+        val formattedDescription = info.description?.let {
+            htmlToPlainText(it.content(), isHtml = it.type() == org.schabi.newpipe.extractor.stream.Description.Type.HTML)
+        }.orEmpty()
+
         return VideoDetails(
             id = id,
             url = normalizedUrl,
             title = info.name.orEmpty(),
-            description = info.description?.content().orEmpty(),
+            description = formattedDescription,
             channelName = info.uploaderName.orEmpty(),
             channelUrl = info.uploaderUrl.orEmpty(),
             channelAvatarUrl = pickBestImageUrl(info.uploaderAvatars),
@@ -302,17 +306,11 @@ object NewPipeMappers {
             stream.height > 0 -> stream.height
             else -> parseHeightFromResolution(resolution)
         }
-        val qualityLabel = when {
-            resolution.isNotBlank() && resolution != VideoStream.RESOLUTION_UNKNOWN -> {
-                if (stream.fps > 30 && !resolution.contains("fps", ignoreCase = true)) {
-                    "${resolution}${stream.fps}"
-                } else {
-                    resolution
-                }
-            }
-            height > 0 -> "${height}p"
-            else -> "Vídeo"
-        }
+        val qualityLabel = formatVideoQualityLabel(
+            resolution = resolution,
+            height = height,
+            fps = stream.fps
+        )
         val format = stream.format
         val effectiveDelivery = if (contentUrl.contains(".m3u8", ignoreCase = true)) {
             StreamDelivery.HLS
@@ -451,7 +449,9 @@ object NewPipeMappers {
             authorName = item.uploaderName.orEmpty(),
             authorAvatarUrl = pickBestImageUrl(item.uploaderAvatars),
             authorUrl = item.uploaderUrl?.takeIf { it.isNotBlank() },
-            text = item.commentText?.content().orEmpty(),
+            text = item.commentText?.let {
+                htmlToPlainText(it.content(), isHtml = it.type() == org.schabi.newpipe.extractor.stream.Description.Type.HTML)
+            }.orEmpty(),
             likeCount = item.likeCount.coerceAtLeast(0).toLong(),
             uploadDateText = formatUploadDate(item.textualUploadDate, item.uploadDate),
             isPinned = item.isPinned,
@@ -526,6 +526,70 @@ object NewPipeMappers {
      * string; sorting and fine-grained duration/date refinements are applied client-side.
      */
     fun toNewPipeSortFilter(@Suppress("UNUSED_PARAMETER") filter: SearchFilter): String = ""
+
+    internal fun formatVideoQualityLabel(
+        resolution: String?,
+        height: Int,
+        fps: Int
+    ): String {
+        val cleaned = resolution?.trim().orEmpty()
+        if (cleaned.isNotBlank() && cleaned != VideoStream.RESOLUTION_UNKNOWN) {
+            val alreadyHasFps = fps > 0 && (
+                cleaned.contains("fps", ignoreCase = true) ||
+                    cleaned.contains("p$fps", ignoreCase = true) ||
+                    cleaned.endsWith(fps.toString())
+                )
+            return if (fps > 30 && !alreadyHasFps) {
+                "${cleaned}${fps}"
+            } else {
+                cleaned
+            }
+        }
+        return if (height > 0) "${height}p" else "Vídeo"
+    }
+
+    private val HTML_BREAK_REGEX = Regex("(?i)<br\\s*/?>")
+    private val HTML_BLOCK_END_REGEX = Regex("(?i)</(p|div|li|h[1-6])>")
+    private val HTML_TAG_REGEX = Regex("<[^>]+>")
+    private val HTML_ENTITY_REGEX = Regex("&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
+    private val EXCESS_NEWLINES_REGEX = Regex("\\n{3,}")
+
+    internal fun htmlToPlainText(raw: String?, isHtml: Boolean = true): String {
+        if (raw.isNullOrEmpty()) return ""
+        val looksHtml = isHtml || (raw.contains('<') && raw.contains('>')) || raw.contains('&')
+        if (!looksHtml) return raw.trim()
+
+        val withBreaks = raw
+            .replace(HTML_BREAK_REGEX, "\n")
+            .replace(HTML_BLOCK_END_REGEX, "\n")
+        val stripped = withBreaks.replace(HTML_TAG_REGEX, "")
+        val decoded = HTML_ENTITY_REGEX.replace(stripped) { match ->
+            when (val entity = match.groupValues[1]) {
+                "amp" -> "&"
+                "lt" -> "<"
+                "gt" -> ">"
+                "quot" -> "\""
+                "apos" -> "'"
+                "nbsp" -> " "
+                else -> when {
+                    entity.startsWith("#x", ignoreCase = true) ->
+                        entity.substring(2).toIntOrNull(16)?.let { code ->
+                            runCatching { String(Character.toChars(code)) }.getOrNull()
+                        } ?: match.value
+                    entity.startsWith("#") ->
+                        entity.substring(1).toIntOrNull()?.let { code ->
+                            runCatching { String(Character.toChars(code)) }.getOrNull()
+                        } ?: match.value
+                    else -> match.value
+                }
+            }
+        }
+        return decoded
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace(EXCESS_NEWLINES_REGEX, "\n\n")
+            .trim()
+    }
 
     private fun parseHeightFromResolution(resolution: String?): Int {
         if (resolution.isNullOrBlank()) return 0

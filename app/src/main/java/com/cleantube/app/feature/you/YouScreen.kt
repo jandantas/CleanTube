@@ -300,20 +300,27 @@ fun YouScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(2.dp))
+                        val hasSecondaryIdentity = !account.handle.isNullOrBlank() || !account.email.isNullOrBlank()
                         val subtitle = if (account.isSignedIn) {
-                            account.handle ?: account.email ?: stringResource(R.string.auth_account_badge)
+                            account.handle ?: account.email
                         } else {
                             stringResource(R.string.you_local_profile_subtitle)
                         }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         if (account.isSignedIn) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            if (hasSecondaryIdentity) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                            } else {
+                                Spacer(modifier = Modifier.height(2.dp))
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Outlined.VerifiedUser,

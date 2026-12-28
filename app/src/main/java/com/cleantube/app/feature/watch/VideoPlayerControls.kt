@@ -139,6 +139,8 @@ fun VideoPlayerControls(
     val isPip = playerState.mode == PlayerMode.PIP
     val isFullscreen = playerState.mode == PlayerMode.FULLSCREEN
     val isLive = playerState.details?.isLive == true || playerState.currentVideo?.isLive == true
+    val currentIsLive by rememberUpdatedState(isLive)
+    val currentOnSeekBy by rememberUpdatedState(onSeekBy)
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isSeeking by remember { mutableStateOf(false) }
@@ -273,12 +275,12 @@ fun VideoPlayerControls(
                                 controlsVisible = !controlsVisible
                             },
                             onDoubleTap = { offset ->
-                                if (!isLive) {
+                                if (!currentIsLive) {
                                     if (offset.x < size.width / 2f) {
-                                        onSeekBy(-10_000L)
+                                        currentOnSeekBy(-10_000L)
                                         seekFeedbackSide = SeekFeedbackSide.LEFT
                                     } else {
-                                        onSeekBy(10_000L)
+                                        currentOnSeekBy(10_000L)
                                         seekFeedbackSide = SeekFeedbackSide.RIGHT
                                     }
                                     seekFeedbackTrigger++

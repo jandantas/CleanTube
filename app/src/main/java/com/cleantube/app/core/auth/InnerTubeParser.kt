@@ -74,6 +74,17 @@ object InnerTubeParser {
         return PagedResult(items = filtered, nextPageToken = continuation)
     }
 
+    /** Safe diagnostic summary (no PII/cookies/tokens) when a browse payload yields 0 videos. */
+    fun summarizeEmptyResponse(rawJson: String): String {
+        val len = rawJson.length
+        val hasLockup = rawJson.contains("lockupViewModel")
+        val hasVideoRenderer = rawJson.contains("videoRenderer")
+        val hasRichGrid = rawJson.contains("richGridRenderer")
+        val hasFeedNudge = rawJson.contains("feedNudgeRenderer")
+        val loggedOutHint = rawJson.contains("\"loggedOut\":true") || rawJson.contains("\"LOGGED_IN\":false")
+        return "len=$len lockup=$hasLockup vr=$hasVideoRenderer grid=$hasRichGrid nudge=$hasFeedNudge loggedOut=$loggedOutHint"
+    }
+
     fun parseSubscribedChannels(rawJson: String): List<ChannelSummary> {
         val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull()
             ?: return emptyList()

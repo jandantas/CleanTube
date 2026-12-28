@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -89,27 +90,42 @@ fun WatchScreen(
     val colors = CleanTubeThemeTokens.colors
     val context = LocalContext.current
 
+    val isFullOrPip = playerState.mode == PlayerMode.FULLSCREEN || playerState.mode == PlayerMode.PIP
+
+    // Keep a single PlayerView/VideoPlayerControls instance alive across Expanded, Fullscreen & PiP
+    // transitions to eliminate surface re-binds and black flashes.
+    val sharedPlayerContent = remember(viewModel) {
+        movableContentOf {
+            val currentState by viewModel.playerState.collectAsStateWithLifecycle()
+            VideoPlayerControls(
+                exoPlayer = viewModel.exoPlayer,
+                playerState = currentState,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onSeekTo = viewModel::seekTo,
+                onSeekBy = viewModel::seekBy,
+                onMinimize = viewModel::minimize,
+                onEnterFullscreen = viewModel::enterFullscreen,
+                onExitFullscreen = viewModel::exitFullscreen,
+                onSelectQuality = viewModel::selectQuality,
+                onSelectAudioTrack = viewModel::selectAudioTrack,
+                onSelectSubtitle = viewModel::selectSubtitle,
+                onSelectSpeed = viewModel::setPlaybackSpeed,
+                onToggleBackgroundAudio = viewModel::toggleBackgroundAudioMode,
+                onRetry = viewModel::retryCurrentVideo,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
     // Fullscreen or PiP mode: render pure VideoPlayerControls filling the entire screen
-    if (playerState.mode == PlayerMode.FULLSCREEN || playerState.mode == PlayerMode.PIP) {
-        VideoPlayerControls(
-            exoPlayer = viewModel.exoPlayer,
-            playerState = playerState,
-            onTogglePlayPause = viewModel::togglePlayPause,
-            onSeekTo = viewModel::seekTo,
-            onSeekBy = viewModel::seekBy,
-            onMinimize = viewModel::minimize,
-            onEnterFullscreen = viewModel::enterFullscreen,
-            onExitFullscreen = viewModel::exitFullscreen,
-            onSelectQuality = viewModel::selectQuality,
-            onSelectAudioTrack = viewModel::selectAudioTrack,
-            onSelectSubtitle = viewModel::selectSubtitle,
-            onSelectSpeed = viewModel::setPlaybackSpeed,
-            onToggleBackgroundAudio = viewModel::toggleBackgroundAudioMode,
-            onRetry = viewModel::retryCurrentVideo,
+    if (isFullOrPip) {
+        Box(
             modifier = modifier
                 .fillMaxSize()
                 .background(Color.Black)
-        )
+        ) {
+            sharedPlayerContent()
+        }
         return
     }
 
@@ -151,23 +167,7 @@ fun WatchScreen(
                     )
                 }
         ) {
-            VideoPlayerControls(
-                exoPlayer = viewModel.exoPlayer,
-                playerState = playerState,
-                onTogglePlayPause = viewModel::togglePlayPause,
-                onSeekTo = viewModel::seekTo,
-                onSeekBy = viewModel::seekBy,
-                onMinimize = viewModel::minimize,
-                onEnterFullscreen = viewModel::enterFullscreen,
-                onExitFullscreen = viewModel::exitFullscreen,
-                onSelectQuality = viewModel::selectQuality,
-                onSelectAudioTrack = viewModel::selectAudioTrack,
-                onSelectSubtitle = viewModel::selectSubtitle,
-                onSelectSpeed = viewModel::setPlaybackSpeed,
-                onToggleBackgroundAudio = viewModel::toggleBackgroundAudioMode,
-                onRetry = viewModel::retryCurrentVideo,
-                modifier = Modifier.fillMaxSize()
-            )
+            sharedPlayerContent()
         }
 
         // Scrollable video info, action pills, comments preview & related videos
@@ -209,9 +209,11 @@ fun WatchScreen(
                                 else "$formatted ${stringResource(R.string.watch_views_suffix)}"
                             )
                         }
-                        val date = details?.uploadDateText ?: video.uploadDateText
-                        if (!date.isNullOrBlank()) {
-                            add(date)
+                        if (!isLive) {
+                            val date = details?.uploadDateText ?: video.uploadDateText
+                            if (!date.isNullOrBlank()) {
+                                add(date)
+                            }
                         }
                     }
 

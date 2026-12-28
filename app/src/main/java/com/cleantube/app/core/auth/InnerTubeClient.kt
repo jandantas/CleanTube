@@ -71,9 +71,10 @@ class InnerTubeClient @Inject constructor(
                 .map { response ->
                     val parsed = InnerTubeParser.parseBrowseVideos(response, strictShortDurationEnabled)
                     if (BuildConfig.DEBUG) {
+                        val diag = if (parsed.items.isEmpty()) " " + InnerTubeParser.summarizeEmptyResponse(response) else ""
                         Log.d(
                             TAG_HOME,
-                            "source=browse_refresh items=${parsed.items.size} hasNext=${parsed.nextPageToken != null}"
+                            "source=browse_refresh items=${parsed.items.size} hasNext=${parsed.nextPageToken != null}$diag"
                         )
                     }
                     parsed
@@ -99,9 +100,10 @@ class InnerTubeClient @Inject constructor(
                 if (initialJson != null) {
                     val parsed = InnerTubeParser.parseBrowseVideos(initialJson, strictShortDurationEnabled)
                     if (BuildConfig.DEBUG) {
+                        val diag = if (parsed.items.isEmpty()) " " + InnerTubeParser.summarizeEmptyResponse(initialJson) else ""
                         Log.d(
                             TAG_HOME,
-                            "source=ytInitialData items=${parsed.items.size} hasNext=${parsed.nextPageToken != null}"
+                            "source=ytInitialData items=${parsed.items.size} hasNext=${parsed.nextPageToken != null}$diag"
                         )
                     }
                     if (parsed.items.isNotEmpty()) {
@@ -125,9 +127,10 @@ class InnerTubeClient @Inject constructor(
                 val parsed = InnerTubeParser.parseBrowseVideos(response, strictShortDurationEnabled)
                 val sourceLabel = if (!continuation.isNullOrBlank()) "browse_cont" else "browse"
                 if (BuildConfig.DEBUG) {
+                    val diag = if (parsed.items.isEmpty()) " " + InnerTubeParser.summarizeEmptyResponse(response) else ""
                     Log.d(
                         TAG_HOME,
-                        "source=$sourceLabel items=${parsed.items.size} hasNext=${parsed.nextPageToken != null}"
+                        "source=$sourceLabel items=${parsed.items.size} hasNext=${parsed.nextPageToken != null}$diag"
                     )
                 }
                 parsed

@@ -1,5 +1,6 @@
 package com.cleantube.app
 
+import com.cleantube.app.core.extractor.NewPipeMappers
 import com.cleantube.app.core.model.AudioTrackKind
 import com.cleantube.app.core.model.StreamDelivery
 import com.cleantube.app.core.model.StreamSource
@@ -298,5 +299,24 @@ class StreamSelectorTest {
         )
         assertEquals(hlsUrl, hlsDecorated)
         assertTrue(!hlsRnAdded)
+    }
+
+    @Test
+    fun `formatVideoQualityLabel prevents duplicate 60fps suffix like 1080p6060`() {
+        assertEquals("1080p60", NewPipeMappers.formatVideoQualityLabel("1080p60", 1080, 60))
+        assertEquals("720p50", NewPipeMappers.formatVideoQualityLabel("720p50", 720, 50))
+        assertEquals("1080p60 HDR", NewPipeMappers.formatVideoQualityLabel("1080p60 HDR", 1080, 60))
+        assertEquals("1080p60", NewPipeMappers.formatVideoQualityLabel("1080p", 1080, 60))
+        assertEquals("1080p", NewPipeMappers.formatVideoQualityLabel("1080p", 1080, 30))
+        assertEquals("720p", NewPipeMappers.formatVideoQualityLabel("", 720, 30))
+        assertEquals("Vídeo", NewPipeMappers.formatVideoQualityLabel("", 0, 0))
+    }
+
+    @Test
+    fun `htmlToPlainText strips HTML tags converts breaks and decodes entities`() {
+        val raw = """<b>Limited Edition</b> <a href="https://example.com">https://example.com</a><br><br>Rock &amp; Roll &#39;26 &quot;Live&quot; &lt;4K&gt;&nbsp;Now"""
+        val expected = "Limited Edition https://example.com\n\nRock & Roll '26 \"Live\" <4K> Now"
+        assertEquals(expected, NewPipeMappers.htmlToPlainText(raw, isHtml = true))
+        assertEquals("Plain text unchanged", NewPipeMappers.htmlToPlainText("Plain text unchanged", isHtml = false))
     }
 }

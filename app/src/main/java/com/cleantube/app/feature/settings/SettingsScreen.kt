@@ -93,6 +93,7 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showDeepLinkDialog by remember { mutableStateOf(false) }
+    var showSignOutDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(statusMessage) {
         val message = statusMessage ?: return@LaunchedEffect
@@ -247,12 +248,8 @@ fun SettingsScreen(
                     SettingsClickableRow(
                         icon = Icons.AutoMirrored.Outlined.Logout,
                         title = stringResource(R.string.auth_sign_out),
-                        subtitle = stringResource(R.string.auth_account_badge),
-                        onClick = {
-                            viewModel.signOut {
-                                viewModel.showStatusMessage(context.getString(R.string.auth_signed_out))
-                            }
-                        }
+                        subtitle = stringResource(R.string.auth_sign_out_subtitle),
+                        onClick = { showSignOutDialog = true }
                     )
                 }
 
@@ -399,6 +396,45 @@ fun SettingsScreen(
                 showDeepLinkDialog = false
             },
             onDismiss = { showDeepLinkDialog = false }
+        )
+    }
+
+    if (showSignOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutDialog = false },
+            containerColor = colors.sheetSurface,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = {
+                Text(text = stringResource(R.string.auth_sign_out_title))
+            },
+            text = {
+                Text(text = stringResource(R.string.auth_sign_out_message))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutDialog = false
+                        viewModel.signOut {
+                            viewModel.showStatusMessage(context.getString(R.string.auth_signed_out))
+                        }
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.auth_sign_out),
+                        color = colors.brandRed,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutDialog = false }) {
+                    Text(
+                        text = stringResource(R.string.cancel),
+                        color = colors.textSecondary
+                    )
+                }
+            }
         )
     }
 }

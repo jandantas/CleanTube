@@ -69,8 +69,13 @@ class ChannelRepositoryImpl @Inject constructor(
             val strictDuration = preferencesRepository.settings.first().strictShortDurationFilterEnabled
 
             if (tab == ChannelTabType.HOME) {
+                val info = ChannelInfo.getInfo(ServiceList.YouTube, channelUrl)
+                val fallbackAvatar = NewPipeMappers.pickBestImageUrl(info.avatars)
+                val fallbackChannelUrl = info.url?.takeIf { it.isNotBlank() } ?: channelUrl
                 return@withContext loadHomeCuratedPreview(
-                    channelUrl = channelUrl,
+                    info = info,
+                    fallbackAvatarUrl = fallbackAvatar,
+                    fallbackChannelUrl = fallbackChannelUrl,
                     strictDuration = strictDuration
                 )
             }
@@ -87,7 +92,7 @@ class ChannelRepositoryImpl @Inject constructor(
                 }
 
                 val morePage = ChannelTabInfo.getMoreItems(ServiceList.YouTube, handler, stored.page)
-                val mappedItems = mapTabItems(tab, morePage.items, strictDuration)
+                val mappedItems = mapTabItems(tab, morePage.items, strictDuration, null, channelUrl)
                 val nextToken = if (morePage.hasNextPage()) {
                     pageTokenStore.putPage(page = morePage.nextPage, listLinkHandler = handler)
                 } else {
@@ -105,7 +110,10 @@ class ChannelRepositoryImpl @Inject constructor(
             }
 
             val tabInfo = ChannelTabInfo.getInfo(ServiceList.YouTube, handler)
-            val mappedItems = mapTabItems(tab, tabInfo.relatedItems, strictDuration)
+            val fallbackAvatar = runCatching {
+                NewPipeMappers.pickBestImageUrl(ChannelInfo.getInfo(ServiceList.YouTube, channelUrl).avatars)
+            }.getOrNull()
+            val mappedItems = mapTabItems(tab, tabInfo.relatedItems, strictDuration, fallbackAvatar, channelUrl)
             val nextToken = if (tabInfo.hasNextPage()) {
                 pageTokenStore.putPage(page = tabInfo.nextPage, listLinkHandler = handler)
             } else {
@@ -167,10 +175,11 @@ class ChannelRepositoryImpl @Inject constructor(
     }
 
     private fun loadHomeCuratedPreview(
-        channelUrl: String,
+        info: ChannelInfo,
+        fallbackAvatarUrl: String?,
+        fallbackChannelUrl: String,
         strictDuration: Boolean
     ): Result<PagedResult<Any>> {
-        val info = ChannelInfo.getInfo(ServiceList.YouTube, channelUrl)
         val allowedTabs = extractAllowedTabHandlers(info)
         val combined = mutableListOf<Any>()
 
@@ -179,7 +188,7 @@ class ChannelRepositoryImpl @Inject constructor(
                 val tabInfo = ChannelTabInfo.getInfo(ServiceList.YouTube, liveHandler)
                 val liveVideos = tabInfo.relatedItems
                     .filterIsInstance<StreamInfoItem>()
-                    .map { NewPipeMappers.toVideoItem(it) }
+                    .map { backfillChannelInfo(NewPipeMappers.toVideoItem(it), fallbackAvatarUrl, fallbackChannelUrl) }
                 ShortsFilter.filterVideos(liveVideos, strictDuration)
                     .filter { it.isLive }
                     .take(4)
@@ -191,7 +200,7 @@ class ChannelRepositoryImpl @Inject constructor(
                 val tabInfo = ChannelTabInfo.getInfo(ServiceList.YouTube, videosHandler)
                 val videos = tabInfo.relatedItems
                     .filterIsInstance<StreamInfoItem>()
-                    .map { NewPipeMappers.toVideoItem(it) }
+                    .map { backfillChannelInfo(NewPipeMappers.toVideoItem(it), fallbackAvatarUrl, fallbackChannelUrl) }
                 ShortsFilter.filterVideos(videos, strictDuration)
                     .take(12)
             }.onSuccess { combined.addAll(it) }
@@ -208,6 +217,17 @@ class ChannelRepositoryImpl @Inject constructor(
         }
 
         return Result.success(PagedResult(items = combined, nextPageToken = null))
+    }
+
+    private fun backfillChannelInfo(
+        video: VideoItem,
+        fallbackAvatarUrl: String?,
+        fallbackChannelUrl: String
+    ): VideoItem {
+        return video.copy(
+            channelAvatarUrl = video.channelAvatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatarUrl,
+            channelUrl = video.channelUrl.ifBlank { fallbackChannelUrl }
+        )
     }
 
     private fun resolveTabHandler(
@@ -246,7 +266,9 @@ class ChannelRepositoryImpl @Inject constructor(
     private fun mapTabItems(
         tab: ChannelTabType,
         items: List<InfoItem>,
-        strictDuration: Boolean
+        strictDuration: Boolean,
+        fallbackAvatarUrl: String? = null,
+        fallbackChannelUrl: String = ""
     ): List<Any> {
         return when (tab) {
             ChannelTabType.PLAYLISTS -> {
@@ -256,7 +278,7 @@ class ChannelRepositoryImpl @Inject constructor(
             ChannelTabType.VIDEOS,
             ChannelTabType.LIVESTREAMS -> {
                 val videos = items.filterIsInstance<StreamInfoItem>()
-                    .map { NewPipeMappers.toVideoItem(it) }
+                    .map { backfillChannelInfo(NewPipeMappers.toVideoItem(it), fallbackAvatarUrl, fallbackChannelUrl) }
                 ShortsFilter.filterVideos(videos, strictDuration)
                     .distinctBy { it.id }
             }
